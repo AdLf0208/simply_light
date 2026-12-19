@@ -147,6 +147,10 @@ def declaration(family: str, block_id: str) -> dict:
             "requires_tool": False,
             "sounds": "minecraft:stone",
         },
+        # BaseBlockItem implements Equipable with the HEAD slot for every
+        # block item (`getEquipmentSlot` -> `EquipmentSlot.HEAD`); 26.3
+        # expresses that as the item's `minecraft:equippable` component.
+        "components": {"minecraft:equippable": {"slot": "head"}},
     }
     props = base["properties"]
 
@@ -156,6 +160,8 @@ def declaration(family: str, block_id: str) -> dict:
         return base | {
             "state_properties": {"on": {"type": "boolean"}},
             "default_state": {"on": "false"},
+            # LampBlock: 15 while `on`, else 0 (the boolean drives the light).
+            "state_light": {"properties": ["on"], "values": {"true": 15}, "default": 0},
         }
     if family == "illuminant_block_on":
         props["light"] = 15
@@ -163,6 +169,7 @@ def declaration(family: str, block_id: str) -> dict:
         return base | {
             "state_properties": {"on": {"type": "boolean"}},
             "default_state": {"on": "true"},
+            "state_light": {"properties": ["on"], "values": {"true": 15}, "default": 0},
         }
     if family in ("illuminant_panel", "illuminant_slab"):
         thickness = 0.25 if family == "illuminant_panel" else 0.5
@@ -192,14 +199,25 @@ def declaration(family: str, block_id: str) -> dict:
         base["shapes"] = shapes_of("axis", ROD)
         return base
     if family == "lamp_post":
-        props["light"] = 15  # scalar: only `top` emits 15 upstream (recorded gap)
+        # LampPost emits 15 only from its `top` position; per-state light
+        # (`state_light`) carries that, the scalar `light` is the 0 base.
+        props["light"] = 0
         props["map_color"] = BLACK
         base["template"] = "minecraft:mangrove_roots"  # waterlogged only
         base["state_properties"] = {
             "position": {"type": "enum", "values": ["bottom", "middle", "top"]}
         }
         base["default_state"] = {"position": "bottom"}
+        base["state_light"] = {"properties": ["position"], "values": {"top": 15}, "default": 0}
         base["shapes"] = shapes_of("position", LAMP_POST)
+        # LampPostItem.createAttributes: +4.0 attack damage and -2.0 attack
+        # speed in the mainhand, over the block item's own components.
+        base["components"]["minecraft:attribute_modifiers"] = [
+            {"type": "minecraft:attack_damage", "id": "minecraft:base_attack_damage",
+             "amount": 4.0, "operation": "add_value", "slot": "mainhand"},
+            {"type": "minecraft:attack_speed", "id": "minecraft:base_attack_speed",
+             "amount": -2.0, "operation": "add_value", "slot": "mainhand"},
+        ]
         return base
     if family == "edge_light":
         props["light"] = 14

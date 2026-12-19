@@ -1,11 +1,32 @@
 {
+  "components": {
+    "minecraft:attribute_modifiers": [
+      {
+        "amount": 4.0,
+        "id": "minecraft:base_attack_damage",
+        "operation": "add_value",
+        "slot": "mainhand",
+        "type": "minecraft:attack_damage"
+      },
+      {
+        "amount": -2.0,
+        "id": "minecraft:base_attack_speed",
+        "operation": "add_value",
+        "slot": "mainhand",
+        "type": "minecraft:attack_speed"
+      }
+    ],
+    "minecraft:equippable": {
+      "slot": "head"
+    }
+  },
   "default_state": {
     "position": "bottom"
   },
   "properties": {
     "explosion_resistance": 1.0,
     "hardness": 1.0,
-    "light": 15,
+    "light": 0,
     "map_color": 29,
     "requires_tool": false,
     "sounds": "minecraft:stone"
@@ -83,6 +104,15 @@
           0.8125
         ]
       ]
+    }
+  },
+  "state_light": {
+    "default": 0,
+    "properties": [
+      "position"
+    ],
+    "values": {
+      "top": 15
     }
   },
   "state_properties": {

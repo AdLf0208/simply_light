@@ -1,6 +1,6 @@
 id = "simplylight"
 name = "Simply Light"
-version = "0.2.1"
+version = "0.2.3"
 description = """One hundred and sixty light-emitting decorative blocks in ten families, one per
 vanilla dye colour: plain lamps in off and on variants, slabs and panels, wall lamps, bulbs, rod
 lamps, three-block lamp posts, and edge lights. A content-only carry: the 160 block declarations,

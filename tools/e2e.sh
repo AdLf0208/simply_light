@@ -9,9 +9,10 @@
 #      `position × waterlogged` and both edge lights' 4-side × waterlogged
 #      combinations: 2048 states in total;
 #   3. an isolated block emits the level upstream sets: 15 for the panel, slab,
-#      wall lamp, rod lamp, lamp post and the on lamp; 14 for the light bulb and
-#      both edge lights; 0 for the off lamp, against a vanilla glowstone's 15
-#      and stone's 0 (the differential);
+#      wall lamp, rod lamp and the on lamp; 14 for the light bulb and both edge
+#      lights; 0 for the off lamp, against a vanilla glowstone's 15 and stone's
+#      0 (the differential); the two lamp blocks and the lamp post follow their
+#      state (`on`, `position`) through `state_light`;
 #   4. one block of every family is mined in survival and drops itself
 #      (both edge lights aimed on their 1/16 strip);
 #   5. the off/on lamp, bulb, dyed and toggle recipes craft in a real crafting
@@ -20,7 +21,12 @@
 #      `#minecraft:wall_post_override`) hold;
 #   7. all 160 items are `/give`-able and the creative tab lists all 160;
 #   8. one item of every family places and reads back;
-#   9. unknown ids and invalid states are refused.
+#   9. unknown ids and invalid states are refused;
+#  10. the item behaviour carried as item components: every block item is
+#      equippable in the HEAD slot (upstream's BaseBlockItem implements
+#      Equipable), so use-item in air wears the lamp post on the head while its
+#      vanilla template item (mangrove_roots) wears nothing; and the lamp-post
+#      item's +4.0 attack damage hits a cow for 5 where a stick hits for 1.
 #
 # STATUS (2026-11-19, SDK 0b14f8a): the delivered 0.2.0 package is **content-only** — a
 # `kind = "mod"` `.hmod` with `assets/` and `data/`, no `Cargo.toml`, no `src/`, no `[native]`
@@ -42,10 +48,10 @@
 # trap as its last line.
 set -euo pipefail
 
-CLONE=/home/adlf/Desktop/all_the_mods_10_rust_rewrite
-PORT=$CLONE/ports/simplylight
+CLONE=${CLONE:-$PWD}
+PORT=${PORT:-$CLONE}
 PKG=$PORT/simplylight.hmod
-PIN_BIN=$CLONE/ports/_shared/bin/horizon-1d63e0a5
+PIN_BIN=$CLONE/ports/_shared/bin/horizon-11cd443
 # The control client speaks the launcher's protocol across these builds; override it with
 # CTL= when the launcher ships its own horizon-ctl beside the game.
 CTL=${CTL:-$PIN_BIN/horizon-ctl}
@@ -99,6 +105,19 @@ block_state() { ctl block "$1" "$2" "$3" | jq -r '.block // "unknown"'; }
 full_state() { ctl block "$1" "$2" "$3" | jq -r '.state // "unknown"'; }
 light_hex() { ctl light "$1" "$2" "$3" "$1" "$2" "$3" | jq -r '.block // "unknown"'; }
 end() { ctl command "execute in minecraft:the_end run $1"; }
+
+# One frame of the running default leg (owner ruling 2026-12-15): the PNG is
+# exported with the run's e2e-shots artifact, read-open by the slice agent
+# against the parsed assertions, and never committed. A run without SHOT_DIR
+# (a local fallback leg) simply skips it.
+shot() { # name
+    [ -n "${SHOT_DIR:-}" ] || return 0
+    local path
+    mkdir -p "$SHOT_DIR"
+    path=$SHOT_DIR/$1.png
+    ctl screenshot "$path" >/dev/null
+    echo "screenshot: $1.png sha256 $(sha256sum "$path" | cut -d' ' -f1)"
+}
 
 state_has() { # state key value
     local state=$1 key=$2 want=$3
@@ -352,41 +371,74 @@ sweep_each top-edge-light edge_light_top sweep_edge 32
 echo "2048/2048 declared states total"
 
 # ------------------------------------------------------------------- light
+# One cell is reused for every block. At pin 7ec3f5b `ctl light` answers "."
+# for a position outside the player's view distance (measured: force-loaded and
+# filled x=140, chunk 8, reads f; x=160, chunk 10, reads "." for block and sky),
+# so a side-by-side row would read "." for its last entries.
 say "light: the families' levels against a vanilla glowstone and stone"
-X=0
+LX=0; LY=80; LZ=0
 declare -A LIGHT
+light_probe() { # label block expected
+    end "setblock $LX $LY $LZ $2" >/dev/null
+    ctl wait 3
+    local got
+    got=$(light_hex "$LX" "$LY" "$LZ")
+    LIGHT[$1]=$got
+    [ "$got" = "$3" ] || fail "$1 ($2) emits light '$got', expected $3"
+}
 for family in "${SHAPES[@]}"; do
-    id=$(fam_id "$family" white)
-    end "setblock $X 80 0 $id" >/dev/null
-    LIGHT[$family]=$X
-    X=$((X + 20))
+    case "$family" in
+        lightbulb|edge_light|edge_light_top) want=e ;;
+        lamp_post) want=0 ;; # the default state is position=bottom
+        *) want=f ;;
+    esac
+    light_probe "$family" "$(fam_id "$family" white)" "$want"
 done
-end "setblock $X 80 0 simplylight:illuminant_block_on" >/dev/null
-LIGHT[on]=$X; X=$((X + 20))
-end "setblock $X 80 0 simplylight:illuminant_block" >/dev/null
-LIGHT[off]=$X; X=$((X + 20))
-end "setblock $X 80 0 minecraft:glowstone" >/dev/null
-LIGHT[glowstone]=$X; X=$((X + 20))
-end "setblock $X 80 0 minecraft:stone" >/dev/null
-LIGHT[stone]=$X
-ctl wait 10
-for key in "${!LIGHT[@]}"; do
-    printf '%s=%s ' "$key" "$(light_hex "${LIGHT[$key]}" 80 0)"
+light_probe on simplylight:illuminant_block_on f
+light_probe off simplylight:illuminant_block 0
+light_probe glowstone minecraft:glowstone f
+light_probe stone minecraft:stone 0
+for key in illuminant_panel illuminant_slab wall_lamp rodlamp lightbulb lamp_post edge_light edge_light_top on off glowstone stone; do
+    printf '%s=%s ' "$key" "${LIGHT[$key]}"
 done
 echo
-[ "$(light_hex "${LIGHT[illuminant_panel]}" 80 0)" = "f" ] || fail "the panel does not emit 15"
-[ "$(light_hex "${LIGHT[illuminant_slab]}" 80 0)" = "f" ] || fail "the slab does not emit 15"
-[ "$(light_hex "${LIGHT[wall_lamp]}" 80 0)" = "f" ] || fail "the wall lamp does not emit 15"
-[ "$(light_hex "${LIGHT[rodlamp]}" 80 0)" = "f" ] || fail "the rod lamp does not emit 15"
-[ "$(light_hex "${LIGHT[lamp_post]}" 80 0)" = "f" ] || fail "the lamp post does not emit 15"
-[ "$(light_hex "${LIGHT[on]}" 80 0)" = "f" ] || fail "the on lamp does not emit 15"
-[ "$(light_hex "${LIGHT[lightbulb]}" 80 0)" = "e" ] || fail "the light bulb does not emit 14"
-[ "$(light_hex "${LIGHT[edge_light]}" 80 0)" = "e" ] || fail "the edge light does not emit 14"
-[ "$(light_hex "${LIGHT[edge_light_top]}" 80 0)" = "e" ] || fail "the top edge light does not emit 14"
-[ "$(light_hex "${LIGHT[off]}" 80 0)" = "0" ] || fail "the off lamp emits light"
-[ "$(light_hex "${LIGHT[glowstone]}" 80 0)" = "f" ] || fail "vanilla glowstone does not emit 15"
-[ "$(light_hex "${LIGHT[stone]}" 80 0)" = "0" ] || fail "stone emits light"
-echo "15: panel/slab/wall/rod/post/on-lamp; 14: bulb/edge/edge-top; 0: off lamp and stone; the off lamp differs from the vanilla glowstone"
+echo "15: panel/slab/wall/rod/on-lamp; 14: bulb/edge/edge-top; 0: off lamp, lamp post at bottom and stone; the off lamp differs from the vanilla glowstone"
+
+# ------------------------------------------- per-state light (`state_light`)
+# The `on` boolean of both lamp blocks and the lamp post's `position` drive the
+# emission upstream; a scalar `light` would flatten them. Each line is the
+# state-level assertion a per-state light must satisfy, in the same cell.
+per_state_light() { # block expected
+    end "setblock $LX $LY $LZ $1" >/dev/null
+    ctl wait 3
+    local got
+    got=$(light_hex "$LX" "$LY" "$LZ")
+    [ "$got" = "$2" ] || fail "$1 emits light '$got', expected $2"
+    echo "per-state light: $1 -> $got"
+}
+per_state_light "simplylight:illuminant_block[on=true]" f
+per_state_light "simplylight:illuminant_block[on=false]" 0
+per_state_light "simplylight:illuminant_block_on[on=false]" 0
+per_state_light "simplylight:illuminant_block_on[on=true]" f
+per_state_light "simplylight:lamp_post[position=bottom]" 0
+per_state_light "simplylight:lamp_post[position=middle]" 0
+per_state_light "simplylight:lamp_post[position=top]" f
+echo "per-state light PASS: 7/7 states follow their own property (on, position)"
+if [ "$SELFTEST" = light ]; then
+    say "selftest: the per-state light read-back must reject a deliberately wrong value"
+    end "setblock $LX $LY $LZ simplylight:lamp_post[position=top]" >/dev/null
+    ctl wait 3
+    got=$(light_hex "$LX" "$LY" "$LZ")
+    echo "SELFTEST: lamp_post[position=top] reads light=$got"
+    [ "$got" = "0" ] && fail "SELFTEST: the deliberately wrong light=0 assertion passed; the light read-back is vacuous"
+    echo "FAIL: SELFTEST: read light '$got' where the deliberately wrong assertion wanted 0; the per-state light read-back is live (this exit 1 is the proof)" >&2
+    exit 1
+fi
+# Frame 1 (default leg only - every SELFTEST leg exits above): the cell still
+# holds lamp_post[position=top], whose parsed light is f; the frame must show it.
+ctl command "tp @s 0.5 81 3.5 180 20" >/dev/null
+ctl wait 5
+shot simplylight-lamp-post-light
 
 # ------------------------------------------------------------------- drops
 say "drops: one block of every family drops itself"
@@ -435,8 +487,12 @@ for entry in "${DROPS[@]}"; do
     broken=$(ctl break "$X" 80 0) || { echo "break reply: $broken"; fail "cannot break $id"; }
     echo "$broken" | jq -c --arg want "$id" '{scenario:$want,block,block_before,drops}'
     [ "$(echo "$broken" | jq -r '.block')" = "minecraft:air" ] || fail "$id did not break"
+    # The drop may still be on the ground or already magnetised into the player
+    # by the time the reply is sampled (a measured race: one local run read
+    # drops {} while the item was picked up); both are the block dropping itself.
     got=$(echo "$broken" | jq -r --arg i "$id" '.drops[$i] // 0')
-    [ "$got" -ge 1 ] || fail "$id dropped $got of itself"
+    picked=$(echo "$broken" | jq -r --arg i "$id" '.picked_up[$i] // 0')
+    [ $((got + picked)) -ge 1 ] || fail "$id dropped $got of itself and picked up $picked"
 done
 echo "drops PASS: 9/9 blocks drop themselves (the eight shape families and the on lamp)"
 
@@ -562,4 +618,77 @@ ctl setblock 7 80 5 "simplylight:illuminant_panel[facing=sideways]" >/dev/null 2
 [ "$(block_state 7 80 5)" = "minecraft:air" ] || fail "an invalid facing became a block"
 echo "unknown ids and invalid states are refused"
 
-echo "PASS: 2048/2048 states bind (160 defaults; 64 lamp, 192 slab, 192 panel, 192 wall lamp, 192 bulb, 96 rod, 96 post, 512 edge, 512 top edge), light is 15 for panel/slab/wall/rod/post/on-lamp, 14 for bulb/edge/edge-top and 0 for the off lamp, 9/9 blocks self-drop, six recipes craft with an empty stick control, the block tags hold, 160 items give and the tab lists 160, one item of every family places, and unknown ids are refused"
+# Frame 2: the row of placed family blocks (one per family, 3 apart at z=0).
+ctl command "tp @s 13.5 81 10.5 180 25" >/dev/null
+ctl wait 5
+shot simplylight-family-row
+
+# ------------------------------------------------------- item behaviour (components)
+# Upstream's block items are `BaseBlockItem implements Equipable` (HEAD), and
+# the lamp-post item is `LampPostItem`, which adds +4.0 attack damage and -2.0
+# attack speed in the mainhand. The port carries both as item components on the
+# block declarations (`minecraft:equippable`, `minecraft:attribute_modifiers`).
+say "item behaviour: the equippable head slot and the lamp post's attack damage"
+head_item() { ctl inventory | jq -r '.armor[] | select(.part == "head") | .item // "empty"'; }
+equip_head() { # id
+    ctl command "clear @s" >/dev/null
+    ctl command "item replace entity @s armor.head with minecraft:air" >/dev/null
+    ctl give "$1" 1 >/dev/null
+    ctl wait 2
+    ctl select "$1" >/dev/null
+    ctl wait 2
+    ctl use-item >/dev/null
+    ctl wait 3
+}
+ctl command "gamemode creative @s" >/dev/null
+ctl look 0 -90 >/dev/null # straight up: no block in reach, so use-item is Item.use
+ctl wait 2
+equip_head simplylight:lamp_post
+worn=$(head_item)
+echo "use-item simplylight:lamp_post -> head=$worn"
+[ "$worn" = "simplylight:lamp_post" ] || fail "the lamp post did not equip into the head slot (head=$worn)"
+equip_head minecraft:mangrove_roots
+worn=$(head_item)
+echo "use-item minecraft:mangrove_roots -> head=$worn (the differential: the vanilla template item is not equippable)"
+[ "$worn" = "empty" ] || fail "the vanilla template item equipped into the head slot (head=$worn); the assertion is not reading the component"
+echo "head PASS: the lamp post equips into the head slot and its vanilla template item does not"
+
+say "attack: the lamp post's +4.0 attack damage against a cow, a stick as the differential"
+ctl command "gamemode survival @s" >/dev/null
+ctl command "tp @s 100.5 80 0.5" >/dev/null
+ctl wait 5
+# Two stationary cows, one in front (z > 0) and one behind (z < 0): each is hit
+# once, so no kill/summon churn between the hits and no stale entity can be
+# targeted in place of the fresh one.
+ctl command "kill @e[type=minecraft:cow]" >/dev/null
+ctl wait 2
+ctl command "summon minecraft:cow 100.5 80 2.5 {NoAI:1b,Silent:1b,PersistenceRequired:1b}" >/dev/null
+ctl command "summon minecraft:cow 100.5 80 -2.5 {NoAI:1b,Silent:1b,PersistenceRequired:1b}" >/dev/null
+ctl wait 3
+cows=$(ctl entities 16 cow)
+echo "cows: $(echo "$cows" | jq -c '[.entities[] | {id, health, pos}]')"
+front=$(echo "$cows" | jq -r '.entities[] | select(.pos[2] > 0) | .id' | head -1)
+back=$(echo "$cows" | jq -r '.entities[] | select(.pos[2] < 0) | .id' | head -1)
+[ -n "$front" ] && [ -n "$back" ] || fail "expected one cow in front and one behind (front=$front back=$back)"
+hit_cow() { # id item expected_health
+    local id=$1 item=$2 want=$3 reply
+    ctl command "clear @s" >/dev/null
+    ctl give "$item" 1 >/dev/null
+    ctl wait 2
+    ctl select "$item" >/dev/null
+    ctl wait 25 # full attack charge, even with the lamp post's -2.0 attack speed
+    if ! reply=$(ctl attack "$id"); then
+        echo "attack $id with $item failed: $reply"
+        echo "cows: $(ctl entities 16 cow | jq -c '[.entities[] | {id, health, pos, distance}]')"
+        fail "the attack with $item did not run"
+    fi
+    echo "attack with $item: cow $(echo "$reply" | jq -r '.health_before') -> $(echo "$reply" | jq -r '.health')"
+    echo "$reply" | jq -e '.health_before == 10' >/dev/null || fail "$item: the cow started at $(echo "$reply" | jq -r '.health_before'), expected 10"
+    echo "$reply" | jq -e --argjson want "$want" '.health == $want' >/dev/null || fail "$item took the cow to $(echo "$reply" | jq -r '.health'), expected $want"
+}
+hit_cow "$front" minecraft:stick 9
+hit_cow "$back" simplylight:lamp_post 5
+ctl command "kill @e[type=minecraft:cow]" >/dev/null || true
+echo "attack PASS: the lamp post takes a cow 10 -> 5 (+4.0 over the base 1) and a stick 10 -> 9"
+
+echo "PASS: 2048/2048 states bind (160 defaults; 64 lamp, 192 slab, 192 panel, 192 wall lamp, 192 bulb, 96 rod, 96 post, 512 edge, 512 top edge), light is 15 for panel/slab/wall/rod/on-lamp, 14 for bulb/edge/edge-top, 0 for the off lamp and the lamp post at bottom, and the lamp/post states follow their own property (7/7), 9/9 blocks self-drop, six recipes craft with an empty stick control, the block tags hold, 160 items give and the tab lists 160, one item of every family places, unknown ids are refused, the lamp post equips into the head slot while its vanilla template item does not, and the lamp post hits a cow for 5 where a stick hits for 1"

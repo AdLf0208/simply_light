@@ -2,6 +2,11 @@
   "collision_shapes": {
     "default": []
   },
+  "components": {
+    "minecraft:equippable": {
+      "slot": "head"
+    }
+  },
   "properties": {
     "explosion_resistance": 1.0,
     "hardness": 1.0,
